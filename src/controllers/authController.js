@@ -26,47 +26,78 @@ const formatAuthUser = (user) => {
   };
 };
 
-// Seed default users if empty
+// Seed default users if missing or update existing accounts
 const seedDefaultUsers = async () => {
   try {
-    const adminCount = await User.countDocuments({ role: 'admin' });
-    if (adminCount === 0) {
+    // 1. Admin account
+    const existingAdmin = await User.findOne({ email: 'admin@dreambubbles.com' });
+    if (!existingAdmin) {
       await User.create({
         name: 'Operations Admin',
         email: 'admin@dreambubbles.com',
         phone: '+91 98765 43210',
         passwordHash: User.hashPassword('admin123'),
         role: 'admin',
+        isActive: true,
       });
       console.log('✅ Default admin account created: admin@dreambubbles.com / admin123');
+    } else if (existingAdmin.role !== 'admin' || existingAdmin.isActive === false) {
+      existingAdmin.role = 'admin';
+      existingAdmin.isActive = true;
+      await existingAdmin.save();
     }
 
-    const customerCount = await User.countDocuments({ role: 'customer' });
-    if (customerCount === 0) {
+    // 2. Customer account
+    const existingCustomer = await User.findOne({ email: 'customer@dreambubbles.com' });
+    if (!existingCustomer) {
       await User.create({
         name: 'Demo Customer',
         email: 'customer@dreambubbles.com',
         phone: '+91 91234 56789',
         passwordHash: User.hashPassword('customer123'),
         role: 'customer',
+        isActive: true,
       });
       console.log('✅ Default customer account created: customer@dreambubbles.com / customer123');
+    } else if (existingCustomer.isActive === false) {
+      existingCustomer.isActive = true;
+      await existingCustomer.save();
     }
 
-    const outletUserCount = await User.countDocuments({ role: 'outlet' });
-    if (outletUserCount === 0) {
-      const firstOutlet = await Outlet.findOne({ isActive: true }).sort({ createdAt: 1 })
-        || (await Outlet.findOne().sort({ createdAt: 1 }));
-      if (firstOutlet) {
-        await User.create({
-          name: `${firstOutlet.name} Manager`,
-          email: 'outlet@dreambubbles.com',
-          phone: firstOutlet.phone || '+91 98201 23456',
-          passwordHash: User.hashPassword('outlet123'),
-          role: 'outlet',
-          outlet: firstOutlet._id,
-        });
-        console.log(`✅ Default outlet account created: outlet@dreambubbles.com / outlet123 (${firstOutlet.name})`);
+    // 3. Outlet Manager account (linked to first active branch)
+    const firstOutlet =
+      (await Outlet.findOne({ isActive: true }).sort({ createdAt: 1 })) ||
+      (await Outlet.findOne().sort({ createdAt: 1 }));
+
+    const existingOutletUser = await User.findOne({ email: 'outlet@dreambubbles.com' });
+    if (!existingOutletUser) {
+      await User.create({
+        name: firstOutlet ? `${firstOutlet.name} Manager` : 'Flagship Outlet Manager',
+        email: 'outlet@dreambubbles.com',
+        phone: firstOutlet?.phone || '+91 98201 23456',
+        passwordHash: User.hashPassword('outlet123'),
+        role: 'outlet',
+        outlet: firstOutlet?._id || null,
+        isActive: true,
+      });
+      console.log(`✅ Default outlet account created: outlet@dreambubbles.com / outlet123 (${firstOutlet?.name || 'General'})`);
+    } else {
+      let needsSave = false;
+      if (existingOutletUser.role !== 'outlet') {
+        existingOutletUser.role = 'outlet';
+        needsSave = true;
+      }
+      if (firstOutlet && (!existingOutletUser.outlet || existingOutletUser.outlet.toString() !== firstOutlet._id.toString())) {
+        existingOutletUser.outlet = firstOutlet._id;
+        needsSave = true;
+      }
+      if (existingOutletUser.isActive === false) {
+        existingOutletUser.isActive = true;
+        needsSave = true;
+      }
+      if (needsSave) {
+        await existingOutletUser.save();
+        console.log(`🔄 Re-linked outlet account to branch: outlet@dreambubbles.com (${firstOutlet?.name || 'Updated'})`);
       }
     }
   } catch (err) {
