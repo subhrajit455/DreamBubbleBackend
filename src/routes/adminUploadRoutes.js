@@ -1,6 +1,6 @@
 const express = require('express');
 const multer = require('multer');
-const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { requireAuth, requireOutletOrAdmin } = require('../middleware/authMiddleware');
 const { uploadAdminImage, deleteAdminUpload } = require('../controllers/uploadController');
 
 const router = express.Router();
@@ -42,7 +42,7 @@ const handleMultipartUpload = (req, res, next) => {
   });
 };
 
-router.post('/', requireAuth, requireAdmin, handleMultipartUpload, uploadAdminImage);
-router.delete('/:fileId', requireAuth, requireAdmin, deleteAdminUpload);
+router.post('/', requireAuth, requireOutletOrAdmin, handleMultipartUpload, uploadAdminImage);
+router.delete('/:fileId', requireAuth, requireOutletOrAdmin, deleteAdminUpload);
 
 module.exports = router;

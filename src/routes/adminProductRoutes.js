@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { requireAuth, requireAdmin } = require('../middleware/authMiddleware');
+const { requireAuth, requireOutletOrAdmin } = require('../middleware/authMiddleware');
 const {
   getAdminProducts,
   createProduct,
@@ -8,7 +8,7 @@ const {
   deleteProduct,
 } = require('../controllers/productController');
 
-router.use(requireAuth, requireAdmin);
+router.use(requireAuth, requireOutletOrAdmin);
 
 router.get('/', getAdminProducts);
 router.post('/', createProduct);
