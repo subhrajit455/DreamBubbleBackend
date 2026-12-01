@@ -35,6 +35,16 @@ const userSchema = new mongoose.Schema(
       ref: 'Outlet',
       default: null,
     },
+    avatarUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    avatarFileId: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,

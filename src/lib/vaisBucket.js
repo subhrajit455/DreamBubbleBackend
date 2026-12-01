@@ -4,6 +4,7 @@ const VAIS_FOLDERS = Object.freeze({
   MENU_ITEMS: 'menu-items',
   OUTLETS: 'outlets',
   BANNERS: 'banners',
+  AVATARS: 'avatars',
 });
 
 class VaisBucketError extends Error {

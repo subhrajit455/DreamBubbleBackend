@@ -3,6 +3,8 @@ const User = require('../models/User');
 const Outlet = require('../models/Outlet');
 const crypto = require('crypto');
 const { OUTLET_PUBLIC_FIELDS } = require('../middleware/authMiddleware');
+const { VAIS_FOLDERS, uploadImage, ensureFolder } = require('../lib/vaisBucket');
+const { cleanupReplacedImage, rollbackUploadedImage, safeDeleteVaisFile } = require('../lib/imageLifecycle');
 
 // Generate simple HMAC token
 const generateToken = (userId, role) => {
@@ -23,6 +25,8 @@ const formatAuthUser = (user) => {
     role: plain.role,
     isActive: plain.isActive !== false,
     outlet: plain.outlet || null,
+    avatarUrl: plain.avatarUrl || '',
+    avatarFileId: plain.avatarFileId || null,
   };
 };
 
@@ -332,5 +336,158 @@ exports.getMe = async (req, res) => {
     res.json({ success: true, user: formatAuthUser(req.user) });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const ALLOWED_AVATAR_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+const hasValidImageSignature = (buffer, mimeType) => {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+  if (mimeType === 'image/jpeg') return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (mimeType === 'image/png') {
+    return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  }
+  if (mimeType === 'image/webp') {
+    return buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+  }
+  return false;
+};
+
+// @desc    Upload or replace current user's profile avatar via VaisBucket
+// @route   POST /api/auth/avatar (protected by requireAuth)
+exports.uploadAvatar = async (req, res) => {
+  let uploadedFileId = null;
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Not authenticated' });
+    }
+
+    const file = req.file || (Array.isArray(req.files) ? req.files[0] : null);
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please attach an image file (JPEG, PNG, or WebP, max 5 MB).',
+      });
+    }
+
+    if (!ALLOWED_AVATAR_MIME.has(file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Unsupported file type. Only JPEG, PNG, and WebP images are allowed.',
+      });
+    }
+
+    if (file.size > MAX_AVATAR_BYTES) {
+      return res.status(400).json({
+        success: false,
+        message: 'Image exceeds the maximum allowed size of 5 MB.',
+      });
+    }
+
+    if (!hasValidImageSignature(file.buffer, file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        message: 'File content is not a valid JPEG, PNG, or WebP image.',
+      });
+    }
+
+    const folderId = await ensureFolder(VAIS_FOLDERS.AVATARS);
+    const result = await uploadImage(file.buffer, file.originalname, folderId, file.mimetype);
+    uploadedFileId = result.fileId;
+
+    const previousFileId = req.user.avatarFileId || null;
+
+    if (mongoose.Types.ObjectId.isValid(req.user._id)) {
+      const updatedUser = await User.findByIdAndUpdate(
+        req.user._id,
+        { avatarUrl: result.fileUrl, avatarFileId: result.fileId },
+        { new: true }
+      )
+        .select('-passwordHash')
+        .populate('outlet', OUTLET_PUBLIC_FIELDS);
+
+      if (!updatedUser) {
+        await rollbackUploadedImage(uploadedFileId, 'User avatar update');
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+
+      await cleanupReplacedImage(previousFileId, result.fileId, 'User avatar replaced');
+
+      return res.status(200).json({
+        success: true,
+        message: 'Profile picture updated successfully.',
+        user: formatAuthUser(updatedUser),
+      });
+    }
+
+    // Fallback in-memory demo user
+    const updatedFallbackUser = {
+      ...req.user,
+      avatarUrl: result.fileUrl,
+      avatarFileId: result.fileId,
+    };
+    return res.status(200).json({
+      success: true,
+      message: 'Profile picture updated successfully.',
+      user: formatAuthUser(updatedFallbackUser),
+    });
+  } catch (err) {
+    if (uploadedFileId) {
+      await rollbackUploadedImage(uploadedFileId, 'User avatar error');
+    }
+    const status = err.statusCode || err.status || 500;
+    return res.status(status).json({
+      success: false,
+      message: err.message || 'Failed to upload profile picture.',
+    });
+  }
+};
+
+// @desc    Delete current user's profile avatar
+// @route   DELETE /api/auth/avatar (protected by requireAuth)
+exports.deleteAvatar = async (req, res) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Not authenticated' });
+    }
+
+    const previousFileId = req.user.avatarFileId || null;
+
+    if (mongoose.Types.ObjectId.isValid(req.user._id)) {
+      const updatedUser = await User.findByIdAndUpdate(
+        req.user._id,
+        { avatarUrl: '', avatarFileId: null },
+        { new: true }
+      )
+        .select('-passwordHash')
+        .populate('outlet', OUTLET_PUBLIC_FIELDS);
+
+      if (previousFileId) {
+        await safeDeleteVaisFile(previousFileId, 'User avatar removed');
+      }
+
+      return res.json({
+        success: true,
+        message: 'Profile picture removed.',
+        user: formatAuthUser(updatedUser || { ...req.user, avatarUrl: '', avatarFileId: null }),
+      });
+    }
+
+    if (previousFileId) {
+      await safeDeleteVaisFile(previousFileId, 'User avatar removed');
+    }
+
+    return res.json({
+      success: true,
+      message: 'Profile picture removed.',
+      user: formatAuthUser({ ...req.user, avatarUrl: '', avatarFileId: null }),
+    });
+  } catch (err) {
+    const status = err.statusCode || err.status || 500;
+    return res.status(status).json({
+      success: false,
+      message: err.message || 'Failed to remove profile picture.',
+    });
   }
 };
