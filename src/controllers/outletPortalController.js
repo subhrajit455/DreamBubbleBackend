@@ -19,7 +19,6 @@ const VALID_ORDER_STATUSES = [
   'Pending',
   'Confirmed',
   'Preparing',
-  'Out for Delivery',
   'Delivered',
   'Cancelled',
 ];
@@ -37,7 +36,7 @@ const createOutletOrderSchema = z
       .min(7, 'Please enter a valid phone number')
       .max(25, 'Phone number is too long'),
     customerAddress: z.string().trim().max(300).optional().default(''),
-    orderType: z.enum(['Delivery', 'Takeaway', 'Dine-In']).default('Takeaway'),
+    orderType: z.enum(['Takeaway', 'Dine-In']).default('Takeaway'),
     channel: z.enum(['Call', 'WhatsApp', 'Online']).default('Call'),
     deliveryFee: z.coerce.number().min(0).max(1000).optional().default(0),
     specialInstructions: z.string().trim().max(400).optional().default(''),
@@ -55,14 +54,7 @@ const createOutletOrderSchema = z
         })
       )
       .min(1, 'Please add at least one item to the order'),
-  })
-  .refine(
-    (data) => data.orderType !== 'Delivery' || (data.customerAddress && data.customerAddress.trim().length > 0),
-    {
-      message: 'Delivery address is required for delivery orders.',
-      path: ['customerAddress'],
-    }
-  );
+  });
 
 const updateInventorySchema = z.object({
   stockQuantity: z.coerce.number().int().min(0).max(100000).optional(),

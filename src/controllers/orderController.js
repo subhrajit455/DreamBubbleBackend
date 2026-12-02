@@ -76,17 +76,24 @@ exports.createOrder = async (req, res) => {
       customerName,
       customerPhone,
       customerAddress,
-      orderType,
+      orderType = 'Takeaway',
       items,
       specialInstructions,
       channel = 'WhatsApp',
-      deliveryFee = 0,
     } = req.body;
 
     if (!outletId || !customerName || !customerPhone || !items || items.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'Outlet, Customer Name, Phone, and at least one item are required.',
+      });
+    }
+
+    const normalizedOrderType = orderType === 'Dine-In' ? 'Dine-In' : 'Takeaway';
+    if (orderType === 'Delivery') {
+      return res.status(400).json({
+        success: false,
+        message: 'Delivery is not available. Only Takeaway and Dine-In orders are supported.',
       });
     }
 
@@ -112,8 +119,6 @@ exports.createOrder = async (req, res) => {
       };
     });
 
-    calculatedTotal += Number(deliveryFee);
-
     const orderNumber = generateOrderNumber();
 
     const order = await Order.create({
@@ -122,11 +127,11 @@ exports.createOrder = async (req, res) => {
       customerName,
       customerPhone,
       customerAddress: customerAddress || '',
-      orderType: orderType || 'Takeaway',
+      orderType: normalizedOrderType,
       items: formattedItems,
       itemCount: totalItems,
       totalAmount: calculatedTotal,
-      deliveryFee,
+      deliveryFee: 0,
       specialInstructions: specialInstructions || '',
       status: 'Pending',
       channel,
